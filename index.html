@@ -11,6 +11,18 @@
   header { padding:20px 16px 8px; max-width:960px; margin:0 auto; }
   h1 { margin:0 0 4px; font-size:22px; }
   .sub { color:var(--muted); font-size:13px; }
+
+  /* ===== 公告區塊 ===== */
+  .notice { max-width:960px; margin:4px auto 0; padding:6px 16px 4px; }
+  .event { background:#eaf4ee; border:1px solid #bcd9c8; border-left:6px solid var(--accent); border-radius:12px; padding:14px 16px; }
+  .event-title { font-weight:700; font-size:16px; color:#2f6a4d; margin-bottom:10px; }
+  .event-row { display:flex; gap:10px; align-items:flex-start; margin-top:8px; }
+  .event-row .ico { font-size:18px; line-height:1.4; }
+  .event-row .lbl { font-size:12px; color:var(--muted); }
+  .event-row .val { font-size:18px; font-weight:700; line-height:1.4; word-break:break-word; }
+  .event-welcome { margin-top:12px; padding-top:10px; border-top:1px dashed #bcd9c8; font-size:14px; color:#3d5a4a; }
+  .tip { margin-top:10px; background:#fff7e3; border:1px solid #f1dca0; border-radius:12px; padding:10px 14px; font-size:13.5px; line-height:1.6; color:#6a5a2a; }
+
   .controls { position:sticky; top:0; background:var(--bg); padding:10px 16px; max-width:960px; margin:0 auto; z-index:5; border-bottom:1px solid var(--line); }
   input[type=search] { width:100%; padding:10px 12px; border:1px solid var(--line); border-radius:10px; font-size:16px; background:#fff; }
   .chips { display:flex; gap:8px; overflow-x:auto; padding:10px 0 2px; -webkit-overflow-scrolling:touch; }
@@ -42,6 +54,16 @@
   <div class="sub" id="updated">載入中…</div>
 </header>
 
+<section class="notice" id="notice">
+  <div class="event" id="event" hidden>
+    <div class="event-title">📣 下一次二手交換活動</div>
+    <div class="event-row"><span class="ico">🕒</span><div><div class="lbl">時間</div><div class="val" id="evTime"></div></div></div>
+    <div class="event-row"><span class="ico">📍</span><div><div class="lbl">地點</div><div class="val" id="evPlace"></div></div></div>
+    <div class="event-welcome">歡迎大家有空整理家中閒置物品，帶來和鄰居們交換，讓東西找到下一個家 🌱</div>
+  </div>
+  <div class="tip" id="tip"></div>
+</section>
+
 <div class="controls">
   <input type="search" id="q" placeholder="搜尋物品名稱…">
   <div class="chips" id="chips"></div>
@@ -61,6 +83,15 @@
 // Google Sheets「發布到網路」(CSV 格式) 的網址。留空則顯示範例資料。
 const CSV_URL = "https://docs.google.com/spreadsheets/d/1vMBTp6J4gWgJLw7ZV4U1pOnYnkWXV-02QqMyKvuwPKo/gviz/tq?tqx=out:csv";
 
+// 公告資料：同一份 Sheets 的「公告」分頁（A欄=項目、B欄=內容）。留空則顯示範例公告。
+const ANNOUNCE_URL = "https://docs.google.com/spreadsheets/d/1vMBTp6J4gWgJLw7ZV4U1pOnYnkWXV-02QqMyKvuwPKo/gviz/tq?tqx=out:csv&headers=1&sheet=" + encodeURIComponent("公告");
+
+// 「公告」分頁 A 欄的項目名稱
+const ANN = { time:"活動時間", place:"活動地點", tip:"提醒" };
+
+// 「提醒」沒填時顯示的預設文字
+const DEFAULT_TIP = "📢 管理室提醒：非二手交換活動期間，如有物品想轉讓，請多利用「健康社宅換物/二手 LINE 群組」，請勿直接放在大廳桌上，謝謝大家配合！";
+
 // 「狀態」欄位中代表「還可領取」的字樣；其他都視為已領走。
 const AVAILABLE_WORDS = ["可領取", "可領", "有"];
 
@@ -77,6 +108,8 @@ const DEMO = [
   {編號:"003", 名稱:"兒童外套 100cm", 分類:"衣物", 數量:"2", 狀況:"良好", 狀態:"已領走", 照片:"", 備註:""},
   {編號:"004", 名稱:"檯燈", 分類:"家飾", 數量:"1", 狀況:"可正常使用", 狀態:"可領取", 照片:"", 備註:""},
 ];
+
+const DEMO_ANNOUNCE = { "活動時間":"2026年12月18日 20:00~21:15", "活動地點":"健康社宅285號大廳" };
 
 let items = [], activeCat = "全部";
 const $ = id => document.getElementById(id);
@@ -150,6 +183,30 @@ function buildChips() {
   $("chips").querySelectorAll(".chip").forEach(b => b.onclick = () => { activeCat = b.dataset.c; buildChips(); render(); });
 }
 
+// 公告：讀不到或時間、地點都留空 → 不顯示活動卡片；管理室提醒一律顯示
+async function loadAnnouncement() {
+  let info = {};
+  $("tip").textContent = DEFAULT_TIP;
+  try {
+    if (ANNOUNCE_URL) {
+      const res = await fetch(ANNOUNCE_URL + "&t=" + Date.now());
+      if (!res.ok) throw new Error(res.status);
+      parseCSV(await res.text()).forEach(r => {
+        const v = Object.values(r);
+        if (v[0]) info[v[0]] = v[1] || "";
+      });
+    } else {
+      info = DEMO_ANNOUNCE;
+    }
+  } catch (e) { return; }
+  if (info[ANN.tip]) $("tip").textContent = info[ANN.tip];
+  const time = info[ANN.time], place = info[ANN.place];
+  if (!time && !place) return;
+  $("evTime").textContent = time || "時間待公布";
+  $("evPlace").textContent = place || "地點待公布";
+  $("event").hidden = false;
+}
+
 async function load() {
   try {
     if (CSV_URL) {
@@ -171,6 +228,7 @@ async function load() {
 
 $("q").oninput = render;
 $("onlyAvail").onchange = render;
+loadAnnouncement();
 load();
 </script>
 </body>
